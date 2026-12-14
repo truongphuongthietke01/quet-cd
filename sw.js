@@ -1,6 +1,6 @@
 // Bộ nhớ đệm khung app (mở nhanh, mở được cả khi mạng yếu). Dữ liệu luôn lấy trực tiếp từ Google.
 // Sửa bất kỳ tệp nào của app -> tăng số PHIEN_BAN để điện thoại tải bản mới.
-var PHIEN_BAN = 'qcd-v1';
+var PHIEN_BAN = 'qcd-v2';
 var TEP = ['./', 'index.html', 'app.js', 'config.js', 'jsQR.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {

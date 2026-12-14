@@ -85,7 +85,7 @@ function manDangKy(bo, sauDo) {
     if (ten.length < 2) { $('#tbDk').textContent = 'Nhập họ tên.'; return; }
     var b = this; b.disabled = true; b.innerHTML = '<span class="xoay"></span>Đang gửi…';
     var r = REG[bo] && REG[bo].tt !== 'mat' && REG[bo].tt !== 'khoa' ? REG[bo] : { may: ngauNhien(10), bm: ngauNhien(32) };
-    var tb = ($('#tbGhi').value.trim() + ' | ' + moTaMay()).slice(0, 120);
+    var tb = [$('#tbGhi').value.trim(), moTaMay()].filter(Boolean).join(' | ').slice(0, 120);
     goiTho(bo, 'dkMay', { ten: ten, tb: tb }, r).then(function (d) {
       REG[bo] = { may: r.may, bm: r.bm, ten: d.ten || ten, tt: d.tt }; luuReg();
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
@@ -269,10 +269,10 @@ function cacHang() {
   var S = [{ ten: 'Phôi', nd: D.phoi.t, phoi: 1 }].concat(D.ds.map(function (c) { return { ten: c.ten, nd: c.nd }; })).concat([{ ten: 'QC', nd: '', qc: 1 }]);
   var q = D.quet;
   S.forEach(function (s, i) {
-    if (i === 0) { var a = q[0]; if (a) { s.kt = a.luc; s.sl = a.sl; s.hong = a.hong; s.aiKt = a.ai; } return; }
+    if (i === 0) { var a = q[0]; if (a) { s.kt = a.luc; s.sl = a.sl; s.hong = a.hong; s.aiKt = a.ai; s.boKt = !a.luc; } return; }
     var b = q[2 * i - 1], c = q[2 * i];
-    if (b) { s.bd = b.luc; s.sl = b.sl; s.aiBd = b.ai; }
-    if (c) { s.kt = c.luc; s.hong = c.hong; s.aiKt = c.ai; }
+    if (b) { s.bd = b.luc; s.sl = b.sl; s.aiBd = b.ai; s.boBd = !b.luc; }
+    if (c) { s.kt = c.luc; s.hong = c.hong; s.aiKt = c.ai; s.boKt = !c.luc; }
   });
   return S;
 }
@@ -331,13 +331,14 @@ function dau() {
   return '<div class="c"><div class="dau">' + esc([i.po, i.khach].filter(Boolean).join(' · ')) + (i.tab ? ' · <span style="font-size:11px">' + esc(i.tab) + '</span>' : '') + '</div>' +
     '<div class="ma">' + esc(i.ma) + (i.buTen ? ' <span style="background:#fef3c7;color:#92400e;border-radius:6px;padding:1px 8px;font-size:14px;vertical-align:middle">' + esc(i.buTen) + '</span>' : '') + '</div><div class="dau">' + esc([i.vl, i.sl !== '' ? i.sl + ' pcs' : '', i.ngay ? 'Hạn ' + i.ngay : ''].filter(Boolean).join(' · ')) + '</div></div>';
 }
+var BO_QUET = '<small style="color:#b45309">bỏ quét</small>';
 function bangTienDo() {
   var S = cacHang(), n = D.quet.length, h = '<div class="c"><b>Bảng công đoạn</b>' + (D.xong ? ' <span class="tt" style="background:#dcfce7;color:#166534">Hoàn thành</span>' : '') +
     '<div style="overflow-x:auto"><table style="margin-top:8px"><tr><th style="width:22px">#</th><th>Công đoạn</th><th>Nội dung</th><th>Bắt đầu</th><th>Xong</th><th>SL</th><th>Hỏng</th></tr>';
   S.forEach(function (s, i) {
     var dang = D.id && !D.xong && ((i === 0 && n === 0) || (i > 0 && (n === 2 * i - 1 || n === 2 * i)));
     h += '<tr class="' + (dang ? 'dang' : '') + '"><td>' + (s.phoi ? '' : s.qc ? '✓' : i) + '</td><td>' + esc(s.ten) + '</td><td>' + esc(s.nd) + '</td>' +
-      '<td>' + tg(s.bd) + ai(s.aiBd) + '</td><td>' + tg(s.kt) + ai(s.aiKt) + '</td><td class="so">' + (s.sl == null ? '' : s.sl) + '</td><td class="so">' + (s.hong == null ? '' : s.hong) + '</td></tr>';
+      '<td>' + (s.boBd ? BO_QUET : tg(s.bd) + ai(s.aiBd)) + '</td><td>' + (s.boKt ? BO_QUET : tg(s.kt) + ai(s.aiKt)) + '</td><td class="so">' + (s.sl == null ? '' : s.sl) + '</td><td class="so">' + (s.hong == null ? '' : s.hong) + '</td></tr>';
   });
   return h + '</table></div></div>';
 }
@@ -349,32 +350,83 @@ function ve() {
   h += '<div class="hang"><button class="btn" id="veChu">🏠 Trang chính</button><button class="btn c" id="quetTiep">📷 Quét tem khác</button></div>';
   ve$(h);
   var l = $('#luu'); if (l) l.onclick = bamLuu;
+  var db = $('#doiBuoc'); if (db) db.onclick = moChonBuoc;
+  var vm = $('#veMacDinh'); if (vm) vm.onclick = function (e) { e.preventDefault(); D.chon = null; ve(); };
   $('#veChu').onclick = trangChu;
   $('#quetTiep').onclick = function () { thaNhap(); P = null; D = null; moQuet(); };
   if (P.q && D.ban) hopBan();
 }
+// Bước của lần quét thứ "lan" (giống buocThu_ bên A). null = quá bước cuối
+function buocThu(lan) {
+  var S = (D.ds || []).concat([{ ten: 'QC', nd: '' }]);
+  if (lan === 1) return { loai: 'phoi', i: 0, ten: 'Phôi', nd: '' };
+  var i = Math.floor(lan / 2);
+  if (i < 1 || i > S.length) return null;
+  return { loai: lan % 2 === 0 ? 'bd' : 'kt', i: i, ten: S[i - 1].ten, nd: S[i - 1].nd || '', qc: i === S.length };
+}
+function tenBuoc(k) {
+  if (k.loai === 'phoi') { var hc = /^(sualai|trave)/.test(D.info.bu || ''); return hc ? 'Nhận hàng ' + (D.info.buTen || '').toLowerCase() : /^lambu/.test(D.info.bu || '') ? 'Phôi bù về' : 'Phôi về'; }
+  return (k.loai === 'bd' ? 'Bắt đầu ' : 'Kết thúc ') + (k.qc ? 'QC' : 'CĐ' + k.i + ' · ' + k.ten);
+}
+function tongLan() { return 1 + 2 * ((D.ds || []).length + 1); }
+// Bước đang nhập: mặc định = lần kế tiếp; thợ có thể chọn bước sau (người trước quên quét)
+function lanChon() { var tu = D.quet.length + 1; return D.chon && D.chon > tu && D.chon <= tongLan() ? D.chon : tu; }
+// SL còn lại của bước gần nhất có số (gợi ý SL vào)
+function slGanNhat(truocLan) {
+  var S = cacHang(), i = Math.floor(truocLan / 2);
+  for (var j = Math.min(i, S.length - 1); j >= 0; j--) { var c = slCon(S[j]); if (c != null && (j < i || truocLan % 2 === 1)) return c; }
+  return D.info.sl === '' ? null : D.info.sl;
+}
 function theBuoc() {
   if (D.xong) {
-    var S = cacHang(), qc = S[S.length - 1];
+    var S0 = cacHang(), qc = S0[S0.length - 1];
     return '<div class="c" style="text-align:center"><div style="font-size:34px" class="ok">✔</div><h2 class="ok">Hoàn thành</h2>' +
       '<div>QC xong ' + tg(qc.kt, true) + '</div><div class="dau">Đạt ' + (slCon(qc) == null ? '?' : slCon(qc)) + (qc.sl != null ? '/' + qc.sl : '') + '</div></div>';
   }
-  var k = D.ke, S = cacHang(), lan = D.quet.length + 1;
-  var hc = /^(sualai|trave)/.test(D.info.bu || ''), tieu = k.loai === 'phoi' ? (hc ? 'Nhận hàng ' + (D.info.buTen || '').toLowerCase() : /^lambu/.test(D.info.bu || '') ? 'Phôi bù về' : 'Phôi về') : (k.loai === 'bd' ? 'Bắt đầu ' : 'Kết thúc ') + (k.qc ? 'QC' : 'CĐ' + k.i + ' · ' + k.ten);
+  var tu = D.quet.length + 1, lan = lanChon(), k = buocThu(lan), S = cacHang(), chon = lan !== tu;
+  var hc = /^(sualai|trave)/.test(D.info.bu || ''), tieu = tenBuoc(k);
   var nd = k.loai === 'phoi' ? D.phoi.t : k.nd;
-  var h = '<div class="c"><div class="dau">Lần quét ' + lan + ' · ' + tg(D.bayGio, true) + '</div><h2 id="tieu">' + esc(tieu) + '</h2><div class="nd">' + esc(nd) + '</div>';
-  if (k.loai === 'phoi' && !D.phoi.co && !hc) return h + '<div class="loi">Chưa có thông tin phôi (chưa đặt phôi) — chưa lưu được. Lần quét sau vẫn tính là lần 1.</div></div>';
+  var h = '<div class="c"><div class="dau">Lần quét ' + lan + ' · ' + tg(D.bayGio, true) + '</div><h2 id="tieu">' + esc(tieu) + '</h2><div class="nd">' + esc(nd) + '</div>' +
+    (tu < tongLan() ? '<button class="nho" id="doiBuoc" style="margin-top:8px;padding:7px 12px;font-size:14px">⇄ ' + (chon ? 'Đổi bước khác' : 'Chọn công đoạn khác (người trước quên quét)') + '</button>' : '');
+  if (chon) {
+    var bo = []; for (var x = tu; x < lan; x++) bo.push(tenBuoc(buocThu(x)));
+    h += '<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:13px">Bỏ qua ' + bo.length + ' bước chưa quét: <b>' + bo.map(esc).join(', ') + '</b>. Các bước này ghi "bỏ quét" (không có giờ).' +
+      ' <a href="#" id="veMacDinh" style="color:#1d4ed8">Quay về ' + esc(tenBuoc(buocThu(tu))) + '</a></div>';
+  }
+  if (k.loai === 'phoi' && !D.phoi.co && !hc) return h + '<div class="loi">Chưa có thông tin phôi (chưa đặt phôi) — chưa lưu được. Lần quét sau vẫn tính là lần 1. Nếu phôi đã về và đang làm công đoạn sau, bấm "Chọn công đoạn khác".</div></div>';
   if (k.loai === 'phoi') {
     h += '<div class="lb">' + (hc ? 'Số hàng nhận' : 'Số phôi nhận') + '</div><input class="so" id="sl" type="number" inputmode="numeric" min="0" value="' + esc(D.info.sl) + '">' +
       '<div class="lb">' + (hc ? 'Số hàng hỏng' : 'Số phôi hỏng') + '</div><input class="so" id="hong" type="number" inputmode="numeric" min="0" value="0">';
   } else if (k.loai === 'bd') {
-    var goiY = slCon(S[k.i - 1]);
+    var goiY = chon ? slGanNhat(lan) : slCon(S[k.i - 1]);
     h += '<div class="lb">Số lượng vào công đoạn</div><input class="so" id="sl" type="number" inputmode="numeric" min="0" value="' + (goiY == null ? '' : goiY) + '">';
   } else {
     var s = S[k.i];
+    if (chon && lan - 1 >= tu) {   // bước bắt đầu của CĐ này cũng chưa quét -> hỏi SL vào
+      var gy = slGanNhat(lan - 1);
+      h += '<div class="lb">Số lượng vào công đoạn (bắt đầu chưa quét)</div><input class="so" id="slVao" type="number" inputmode="numeric" min="0" value="' + (gy == null ? '' : gy) + '">';
+    }
     h += '<div class="lb">Số lượng hỏng' + (s.sl != null ? ' (vào ' + s.sl + ')' : '') + '</div><input class="so" id="hong" type="number" inputmode="numeric" min="0" value="0">';
   }
   return h + '<div id="tbQuet" class="loi"></div><button class="btn c" id="luu">Lưu</button></div>';
+}
+// Danh sách bước để chọn (từ bước kế tiếp tới QC)
+function moChonBuoc() {
+  var tu = D.quet.length + 1, hien = lanChon(), phu = document.createElement('div'); phu.className = 'phu';
+  var ds = ''; for (var x = tu; x <= tongLan(); x++) {
+    var k = buocThu(x);
+    ds += '<button class="btn" data-lan="' + x + '" style="text-align:left;margin-top:6px;padding:11px 12px;font-weight:600' + (x === hien ? ';background:#eff6ff;border-color:#2563eb' : '') + '">' + esc(tenBuoc(k)) +
+      (x === tu ? ' <span class="tt">kế tiếp</span>' : '') + (k.nd && k.loai !== 'phoi' ? '<div class="dau" style="font-weight:400">' + esc(k.nd) + '</div>' : '') + '</button>';
+  }
+  phu.innerHTML = '<div class="c" style="max-height:85vh;overflow:auto"><h2>Chọn bước đang làm</h2><div class="dau">Chọn bước bạn đang làm. Các bước trước đó chưa quét sẽ ghi "bỏ quét".</div>' + ds +
+    '<button class="btn" id="chonHuy" style="margin-top:12px">Đóng</button></div>';
+  document.body.appendChild(phu);
+  phu.addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'chonHuy') return phu.remove();
+    var l = +b.getAttribute('data-lan'); if (!l) return;
+    D.chon = l === tu ? null : l; phu.remove(); ve();
+  });
 }
 function docSo(id) {
   var o = $('#' + id); if (!o) return '';
@@ -382,26 +434,31 @@ function docSo(id) {
   var n = Number(v); return isNaN(n) || n < 0 || Math.floor(n) !== n ? NaN : n;
 }
 function bamLuu() {
-  var k = D.ke, sl = docSo('sl'), hong = docSo('hong'), tb = $('#tbQuet');
+  var tu = D.quet.length + 1, lan = lanChon(), k = buocThu(lan), chon = lan !== tu;
+  var sl = docSo('sl'), hong = docSo('hong'), slVao = docSo('slVao'), tb = $('#tbQuet');
   tb.textContent = '';
   if (k.loai !== 'kt' && (sl === '' || isNaN(sl))) { tb.textContent = 'Nhập số lượng (số nguyên ≥ 0).'; return; }
   if (k.loai !== 'bd' && isNaN(hong)) { tb.textContent = 'Số hỏng không hợp lệ.'; return; }
-  var vao = k.loai === 'kt' ? cacHang()[k.i].sl : sl;
+  if (isNaN(slVao)) { tb.textContent = 'Số lượng vào không hợp lệ.'; return; }
+  var vao = k.loai === 'kt' ? (slVao !== '' ? slVao : cacHang()[k.i].sl) : sl;
   if (k.loai !== 'bd' && vao != null && hong !== '' && hong > vao) { tb.textContent = 'Số hỏng lớn hơn số lượng (' + vao + ').'; return; }
   var tieu = $('#tieu').textContent, ct = [];
+  if (k.loai === 'kt' && slVao !== '') ct.push('Số lượng vào: ' + slVao);
   if (k.loai !== 'kt') ct.push((k.loai === 'phoi' ? (/^(sualai|trave)/.test(D.info.bu || '') ? 'Số hàng nhận: ' : 'Số phôi nhận: ') : 'Số lượng vào: ') + sl);
   if (k.loai !== 'bd') ct.push('Số hỏng: ' + (hong === '' ? 0 : hong));
+  var bo = []; for (var x = tu; x < lan; x++) bo.push(tenBuoc(buocThu(x)));
   var phu = document.createElement('div'); phu.className = 'phu';
   phu.innerHTML = '<div class="c"><div class="dau">Xác nhận lưu</div><h2>' + esc(tieu) + '</h2><div>' + ct.map(esc).join('<br>') + '</div>' +
+    (bo.length ? '<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#fef3c7;color:#92400e;font-size:13px">Bỏ quét: ' + bo.map(esc).join(', ') + '</div>' : '') +
     '<div class="dau" style="margin-top:6px">Giờ quét ' + tg(D.bayGio, true) + '</div><div class="loi" id="tbXn"></div>' +
     '<div class="hang"><button class="btn" id="xnHuy">Quay lại</button><button class="btn c" id="xnOk">Lưu</button></div></div>';
   document.body.appendChild(phu);
   phu.querySelector('#xnHuy').onclick = function () { phu.remove(); };
   phu.querySelector('#xnOk').onclick = function () {
     var b = this; b.disabled = true; b.textContent = 'Đang lưu…';
-    goi('quet', { id: D.id, lan: D.quet.length + 1, sl: k.loai === 'kt' ? '' : sl, hong: k.loai === 'bd' ? '' : hong, luc: D.bayGio }).then(function (r) {
-      daLuu(phu, r);
-    }).catch(function (e) { b.disabled = false; b.textContent = 'Lưu'; phu.querySelector('#tbXn').innerHTML = loiChu(e); });
+    var p = chon ? goi('quetChon', { id: D.id, tu: tu, lan: lan, sl: k.loai === 'kt' ? '' : sl, hong: k.loai === 'bd' ? '' : hong, slVao: slVao, luc: D.bayGio })
+      : goi('quet', { id: D.id, lan: tu, sl: k.loai === 'kt' ? '' : sl, hong: k.loai === 'bd' ? '' : hong, luc: D.bayGio });
+    p.then(function (r) { daLuu(phu, r); }).catch(function (e) { b.disabled = false; b.textContent = 'Lưu'; phu.querySelector('#tbXn').innerHTML = loiChu(e); });
   };
 }
 function daLuu(phu, r) {
