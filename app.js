@@ -1,8 +1,8 @@
 // ===== APP QUÉT CÔNG ĐOẠN (PWA) =====
-// Đăng ký máy: mỗi điện thoại tạo 1 mã máy + khóa bí mật (lưu trên máy), gửi tên thợ lên app A -> tab MAY_THO.
-// Văn phòng tick "Duyệt" -> máy dùng được. Mọi lần đọc/ghi gửi kèm mã máy + khóa, app A kiểm rồi xử lý như trang quét cũ.
+// Đăng nhập tài khoản do văn phòng tạo (tab TAI_KHOAN, mật khẩu ban đầu 000000 -> lần đầu bắt buộc đổi).
+// Đăng nhập xong app nhớ mãi "vé" trên máy; mọi lần đọc/ghi gửi kèm tên đăng nhập + vé, app A kiểm rồi xử lý như trang quét cũ.
 'use strict';
-var REG = {};          // bo -> { may, bm, ten, tt }
+var REG = {};          // bo -> { tk, tok, ten }
 var BO = null;         // bộ đang dùng (key trong CFG.BO)
 var P = null, D = null;
 function $(s) { return document.querySelector(s); }
@@ -16,8 +16,8 @@ function tg(ms, nam) {
 function loiChu(e) { return esc((e && e.message) || e); }
 function ve$(h) { $('#app').innerHTML = h; window.scrollTo(0, 0); }
 
-// ---------- Lưu đăng ký (localStorage + IndexedDB dự phòng) ----------
-var KHOA_LS = 'qcd_reg_v1';
+// ---------- Lưu đăng nhập (localStorage + IndexedDB dự phòng) ----------
+var KHOA_LS = 'qcd_tk_v1';
 function idb() {
   return new Promise(function (ok, loi) {
     if (!window.indexedDB) return loi(new Error('no idb'));
@@ -38,16 +38,12 @@ function napReg() {
   var p = s ? Promise.resolve(s) : idbGet(KHOA_LS);
   return p.then(function (v) { try { REG = v ? JSON.parse(v) : {}; } catch (e) { REG = {}; } if (v && !s) luuReg(); });
 }
-function ngauNhien(n) {
-  var b = new Uint8Array(n); crypto.getRandomValues(b);
-  return Array.prototype.map.call(b, function (x) { return 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[x % 32]; }).join('');
-}
-function maNgan(may) { return String(may || '').slice(0, 4) + '-' + String(may || '').slice(4, 8); }
+function daDN(bo) { var r = REG[bo]; return !!(r && r.tk && r.tok); }
 
 // ---------- Gọi app A ----------
 function goiTho(bo, fn, p, reg) {
   reg = reg || REG[bo] || {};
-  return fetch(CFG.BO[bo].A_URL, { method: 'POST', body: JSON.stringify({ may: reg.may, bm: reg.bm, fn: fn, p: p || {} }) })
+  return fetch(CFG.BO[bo].A_URL, { method: 'POST', body: JSON.stringify({ tk: reg.tk, tok: reg.tok, fn: fn, p: p || {} }) })
     .then(function (r) {
       return r.text().then(function (t) {
         var o; try { o = JSON.parse(t); } catch (e) { throw new Error('Máy chủ trả lỗi (' + r.status + '). Thử lại.'); }
@@ -56,82 +52,93 @@ function goiTho(bo, fn, p, reg) {
       });
     }, function () { throw new Error('Không kết nối được. Kiểm tra mạng rồi thử lại.'); });
 }
+// Phiên hết hiệu lực (đổi / đặt lại mật khẩu) hoặc bị khóa -> xóa vé, về màn hình đăng nhập
+function hetPhien(e) {
+  if (e && (e.maMay === 'DN' || e.maMay === 'KHOA') && REG[BO]) { REG[BO].tok = ''; luuReg(); return true; }
+  return false;
+}
 function goi(fn, p) {
   return goiTho(BO, fn, p).catch(function (e) {
-    if (e.maMay) { REG[BO].tt = e.maMay === 'KHOA' ? 'khoa' : e.maMay === 'MAT' ? 'mat' : 'cho'; luuReg(); }
+    if (hetPhien(e)) { var p0 = P, bo = BO; setTimeout(function () { manDangNhap(bo, p0 ? function () { moCD(bo, p0); } : trangChu, e.message); }, 0); }
     throw e;
   });
 }
 function goiBeacon(fn, p) {   // dùng khi đóng app (trình duyệt không chờ kết quả)
-  var r = REG[BO] || {}, body = JSON.stringify({ may: r.may, bm: r.bm, fn: fn, p: p || {} });
+  var r = REG[BO] || {}, body = JSON.stringify({ tk: r.tk, tok: r.tok, fn: fn, p: p || {} });
   try { if (navigator.sendBeacon && navigator.sendBeacon(CFG.BO[BO].A_URL, new Blob([body], { type: 'text/plain' }))) return; } catch (e) {}
   try { fetch(CFG.BO[BO].A_URL, { method: 'POST', body: body, keepalive: true }); } catch (e) {}
 }
 
-// ---------- Đăng ký máy ----------
+// ---------- Đăng nhập / đổi mật khẩu ----------
 function thanhTen() {
   var r = REG[BO];
-  $('#ai').innerHTML = r && r.tt === 'duyet' ? esc(r.ten) + '<br>' + esc(CFG.BO[BO].ten) : esc(CFG.BO[BO].ten);
+  $('#ai').innerHTML = daDN(BO) ? esc(r.ten) + '<br>' + esc(CFG.BO[BO].ten) : esc(CFG.BO[BO].ten);
 }
-function manDangKy(bo, sauDo) {
-  BO = bo; thanhTen();
-  ve$('<div class="c"><h2>Đăng ký máy</h2><div class="dau">Làm 1 lần cho điện thoại này. Văn phòng duyệt xong là dùng được. Mỗi máy gắn với 1 người, muốn đổi tên phải nhờ văn phòng.</div>' +
-    '<div class="lb">Họ tên thợ</div><input class="chu" id="ten" autocomplete="name" placeholder="VD: Nguyễn Văn Tuấn">' +
-    '<div class="lb">Ghi chú máy (không bắt buộc)</div><input class="chu" id="tbGhi" style="font-size:16px" placeholder="VD: Samsung A15 của Tuấn">' +
-    '<div class="loi" id="tbDk"></div><button class="btn c" id="gui">Gửi đăng ký</button>' +
-    '<div class="dau" style="margin-top:10px">Bộ dữ liệu: ' + esc(CFG.BO[bo].ten) + '</div></div>');
-  $('#gui').onclick = function () {
-    var ten = $('#ten').value.trim().replace(/\s+/g, ' ');
-    if (ten.length < 2) { $('#tbDk').textContent = 'Nhập họ tên.'; return; }
-    var b = this; b.disabled = true; b.innerHTML = '<span class="xoay"></span>Đang gửi…';
-    var r = REG[bo] && REG[bo].tt !== 'mat' && REG[bo].tt !== 'khoa' ? REG[bo] : { may: ngauNhien(10), bm: ngauNhien(32) };
-    var tb = [$('#tbGhi').value.trim(), moTaMay()].filter(Boolean).join(' | ').slice(0, 120);
-    goiTho(bo, 'dkMay', { ten: ten, tb: tb }, r).then(function (d) {
-      REG[bo] = { may: r.may, bm: r.bm, ten: d.ten || ten, tt: d.tt }; luuReg();
-      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
-      if (d.tt === 'duyet') { if (sauDo) sauDo(); else trangChu(); } else manCho(bo, sauDo);
-    }).catch(function (e) { b.disabled = false; b.textContent = 'Gửi đăng ký'; $('#tbDk').innerHTML = loiChu(e); });
-  };
+function oMk(id, nhan, ghi) {
+  return '<div class="lb">' + nhan + '</div><div style="position:relative"><input class="chu" id="' + id + '" type="password" autocomplete="' + (ghi || 'current-password') + '" autocapitalize="off" autocorrect="off" spellcheck="false" style="padding-right:64px">' +
+    '<button type="button" class="nho" data-hien="' + id + '" style="position:absolute;right:6px;top:50%;transform:translateY(-50%)">Hiện</button></div>';
 }
-function moTaMay() {
-  var u = navigator.userAgent, m = u.match(/\(([^)]+)\)/), s = m ? m[1] : u;
-  return s.replace(/Linux; |; wv|Mozilla\/5\.0 /g, '').slice(0, 70);
-}
-var HEN_CHO = null;
-function manCho(bo, sauDo) {
-  BO = bo; thanhTen(); clearInterval(HEN_CHO);
-  var r = REG[bo];
-  if (r.tt === 'khoa' || r.tt === 'mat') {
-    ve$('<div class="c" style="text-align:center"><div style="font-size:34px">⛔</div><h2>' + (r.tt === 'khoa' ? 'Máy đã bị khóa' : 'Máy chưa đăng ký') + '</h2>' +
-      '<div>' + (r.tt === 'khoa' ? 'Văn phòng đã khóa máy này. Liên hệ văn phòng.' : 'Đăng ký của máy này không còn (văn phòng đã xóa). Đăng ký lại.') + '</div>' +
-      '<div class="maMay">' + maNgan(r.may) + '</div><button class="btn c" id="dkLai">Đăng ký lại</button><button class="btn" id="kt">Kiểm tra lại</button></div>');
-    $('#dkLai').onclick = function () { manDangKy(bo, sauDo); };
-    $('#kt').onclick = function () { kiemTra(bo, sauDo, this); };
-    return;
-  }
-  ve$('<div class="c" style="text-align:center"><div style="font-size:34px">⏳</div><h2>Chờ văn phòng duyệt</h2>' +
-    '<div>Đã gửi đăng ký của <b>' + esc(r.ten) + '</b>. Báo văn phòng mã máy:</div><div class="maMay">' + maNgan(r.may) + '</div>' +
-    '<div class="dau">Văn phòng mở tab <b>MAY_THO</b>, tìm đúng mã máy này, tick cột <b>Duyệt</b>. App tự kiểm tra mỗi 15 giây.</div>' +
-    '<div class="loi" id="tbKt"></div><button class="btn c" id="kt">Kiểm tra ngay</button></div>');
-  $('#kt').onclick = function () { kiemTra(bo, sauDo, this); };
-  HEN_CHO = setInterval(function () { if (document.visibilityState === 'visible') kiemTra(bo, sauDo); }, 15000);
-}
-function kiemTra(bo, sauDo, nut) {
-  if (nut) { nut.disabled = true; nut.innerHTML = '<span class="xoay"></span>Đang kiểm tra…'; }
-  return goiTho(bo, 'ttMay', {}).then(function (d) {
-    var r = REG[bo], cu = r.tt; r.tt = d.tt; if (d.ten) r.ten = d.ten; luuReg();
-    if (d.tt === 'duyet') { clearInterval(HEN_CHO); if (sauDo) sauDo(); else trangChu(); }
-    else if (d.tt !== cu || nut) manCho(bo, sauDo);
-  }).catch(function (e) {
-    if (nut) { nut.disabled = false; nut.textContent = 'Kiểm tra ngay'; }
-    var t = $('#tbKt'); if (t) t.innerHTML = loiChu(e);
+function ganHien() {
+  Array.prototype.forEach.call(document.querySelectorAll('[data-hien]'), function (b) {
+    b.onclick = function () { var o = $('#' + b.getAttribute('data-hien')); o.type = o.type === 'password' ? 'text' : 'password'; b.textContent = o.type === 'password' ? 'Hiện' : 'Ẩn'; };
   });
 }
-// Đảm bảo máy đã duyệt ở bộ bo rồi mới chạy viec()
-function canDuyet(bo, viec) {
-  BO = bo; var r = REG[bo];
-  if (!r) return manDangKy(bo, viec);
-  if (r.tt !== 'duyet') return manCho(bo, viec);
+function manDangNhap(bo, sauDo, tb) {
+  BO = bo; thanhTen();
+  var cu = REG[bo] || {};
+  ve$('<div class="c"><h2>Đăng nhập</h2><div class="dau">Tài khoản do văn phòng cấp. Lần đầu mật khẩu là <b>000000</b>, đăng nhập xong phải đổi mật khẩu mới.</div>' +
+    (tb ? '<div class="loi">' + esc(tb) + '</div>' : '') +
+    '<div class="lb">Tên đăng nhập</div><input class="chu" id="tk" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + esc(cu.tk || '') + '">' +
+    oMk('mk', 'Mật khẩu') + '<div class="loi" id="tbDn"></div><button class="btn c" id="dn">Đăng nhập</button>' +
+    '<div class="dau" style="margin-top:10px">Bộ dữ liệu: ' + esc(CFG.BO[bo].ten) + '</div></div>');
+  ganHien();
+  function lam() {
+    var tk = $('#tk').value.trim().toLowerCase(), mk = $('#mk').value.trim(), b = $('#dn');
+    if (!tk || !mk) { $('#tbDn').textContent = 'Nhập tên đăng nhập và mật khẩu.'; return; }
+    b.disabled = true; b.innerHTML = '<span class="xoay"></span>Đang đăng nhập…';
+    goiTho(bo, 'dangNhap', { mk: mk }, { tk: tk }).then(function (d) {
+      if (d.doiMk) return manDoiMk(bo, sauDo, tk, mk, d.ten, true);
+      xongDN(bo, sauDo, d);
+    }).catch(function (e) { b.disabled = false; b.textContent = 'Đăng nhập'; $('#tbDn').innerHTML = loiChu(e); });
+  }
+  $('#dn').onclick = lam;
+  $('#mk').onkeydown = function (e) { if (e.key === 'Enter') lam(); };
+}
+function xongDN(bo, sauDo, d) {
+  REG[bo] = { tk: d.tk, tok: d.tok, ten: d.ten }; luuReg();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+  BO = bo; thanhTen();
+  if (sauDo) sauDo(); else trangChu();
+}
+// batBuoc = lần đầu (mật khẩu 000000); ngược lại = tự đổi từ trang chính
+function manDoiMk(bo, sauDo, tk, mkCu, ten, batBuoc) {
+  BO = bo;
+  ve$('<div class="c"><h2>' + (batBuoc ? 'Đổi mật khẩu lần đầu' : 'Đổi mật khẩu') + '</h2>' +
+    '<div class="dau">' + esc(ten || tk) + ' · ' + esc(tk) + '</div>' +
+    (batBuoc ? '<div class="dau" style="margin-top:6px">Bạn đang dùng mật khẩu mặc định. Đặt mật khẩu mới để tiếp tục.</div>' : oMk('mkCu', 'Mật khẩu hiện tại')) +
+    oMk('mk1', 'Mật khẩu mới', 'new-password') + oMk('mk2', 'Nhập lại mật khẩu mới', 'new-password') +
+    '<div class="dau" style="margin-top:6px">Tối thiểu 6 ký tự, chỉ gồm chữ và/hoặc số (không dấu, không khoảng trắng).</div>' +
+    '<div class="loi" id="tbMk"></div><button class="btn c" id="luuMk">Lưu mật khẩu</button>' +
+    (batBuoc ? '' : '<button class="btn" id="huyMk">Hủy</button>') + '</div>');
+  ganHien();
+  if (!batBuoc) $('#huyMk').onclick = trangChu;
+  $('#luuMk').onclick = function () {
+    var cu = batBuoc ? mkCu : $('#mkCu').value.trim(), m1 = $('#mk1').value.trim(), m2 = $('#mk2').value.trim(), tb = $('#tbMk'), b = this;
+    tb.textContent = '';
+    if (!/^[A-Za-z0-9]{6,30}$/.test(m1)) { tb.textContent = 'Mật khẩu mới phải từ 6 ký tự, chỉ gồm chữ và/hoặc số.'; return; }
+    if (m1 === '000000') { tb.textContent = 'Không dùng 000000.'; return; }
+    if (m1 !== m2) { tb.textContent = 'Hai lần nhập không giống nhau.'; return; }
+    if (!batBuoc && !cu) { tb.textContent = 'Nhập mật khẩu hiện tại.'; return; }
+    b.disabled = true; b.innerHTML = '<span class="xoay"></span>Đang lưu…';
+    goiTho(bo, 'doiMk', { mk: cu, mkMoi: m1 }, { tk: tk }).then(function (d) {
+      xongDN(bo, sauDo, d);
+    }).catch(function (e) { b.disabled = false; b.textContent = 'Lưu mật khẩu'; tb.innerHTML = loiChu(e); });
+  };
+}
+// Đảm bảo đã đăng nhập ở bộ bo rồi mới chạy viec()
+function canDN(bo, viec) {
+  BO = bo;
+  if (!daDN(bo)) return manDangNhap(bo, viec);
   thanhTen(); viec();
 }
 
@@ -143,24 +150,32 @@ function themGan(x) {
   a.unshift(x); try { localStorage.setItem(KHOA_GAN, JSON.stringify(a.slice(0, 15))); } catch (e) {}
 }
 function trangChu() {
-  thaNhap(); BO = CFG.MAC_DINH in REG && REG[CFG.MAC_DINH].tt === 'duyet' ? CFG.MAC_DINH : (Object.keys(REG).filter(function (k) { return REG[k].tt === 'duyet' && CFG.BO[k]; })[0] || CFG.MAC_DINH);
-  if (!REG[BO] || REG[BO].tt !== 'duyet') return canDuyet(BO, trangChu);
+  thaNhap(); BO = daDN(CFG.MAC_DINH) ? CFG.MAC_DINH : (Object.keys(REG).filter(function (k) { return daDN(k) && CFG.BO[k]; })[0] || CFG.MAC_DINH);
+  if (!daDN(BO)) return manDangNhap(BO, trangChu);
   thanhTen();
-  var g = dsGan();
+  var g = dsGan(), r = REG[BO];
   ve$('<button class="btn c to" id="moQuet">📷 Quét QR</button>' +
     (g.length ? '<div class="c" style="margin-top:12px"><b>Mở gần đây</b><div style="margin-top:6px">' + g.map(function (x, i) {
       return '<div class="gan" data-i="' + i + '"><div><div class="t">' + esc(x.ma) + (x.buTen ? ' · ' + esc(x.buTen) : '') + '</div><div class="dau">' + esc(x.po || '') + '</div></div><div class="p">' + tg(x.luc) + (x.bo !== CFG.MAC_DINH ? '<br>' + esc(CFG.BO[x.bo] ? CFG.BO[x.bo].ten : '') : '') + '</div></div>';
     }).join('') + '</div></div>' : '<div class="c dau" style="margin-top:12px">Bấm "Quét QR" rồi đưa camera vào mã QR trên tem quy trình.</div>') +
-    '<div class="dau" style="text-align:center;margin-top:14px">' + esc(REG[BO].ten) + ' · máy ' + maNgan(REG[BO].may) + '</div>');
+    '<div class="dau" style="text-align:center;margin-top:14px">' + esc(r.ten) + ' · ' + esc(r.tk) + '</div>' +
+    '<div style="text-align:center;margin-top:6px"><button class="nho" id="doiMk">🔑 Đổi mật khẩu</button> <button class="nho" id="dangXuat">Đăng xuất</button></div>');
   $('#moQuet').onclick = moQuet;
+  $('#doiMk').onclick = function () { manDoiMk(BO, null, r.tk, '', r.ten, false); };
+  $('#dangXuat').onclick = function () {
+    var phu = document.createElement('div'); phu.className = 'phu';
+    phu.innerHTML = '<div class="c"><h2>Đăng xuất?</h2><div>Lần sau phải nhập lại mật khẩu.</div><div class="hang"><button class="btn" id="dxHuy">Không</button><button class="btn c" id="dxOk">Đăng xuất</button></div></div>';
+    document.body.appendChild(phu);
+    phu.querySelector('#dxHuy').onclick = function () { phu.remove(); };
+    phu.querySelector('#dxOk').onclick = function () { phu.remove(); REG[BO].tok = ''; luuReg(); manDangNhap(BO, trangChu); };
+  };
   Array.prototype.forEach.call(document.querySelectorAll('.gan'), function (el) {
     el.onclick = function () { var x = g[+el.getAttribute('data-i')]; if (CFG.BO[x.bo]) moCD(x.bo, x.p); };
   });
-  // kiểm tra nền: văn phòng có khóa máy / đổi tên không
-  goiTho(BO, 'ttMay', {}).then(function (d) {
-    var r = REG[BO]; if (!r) return;
-    if (d.tt !== r.tt || (d.ten && d.ten !== r.ten)) { r.tt = d.tt; if (d.ten) r.ten = d.ten; luuReg(); if (d.tt !== 'duyet') manCho(BO); else thanhTen(); }
-  }).catch(function () {});
+  // kiểm tra nền: tài khoản có bị khóa / đổi mật khẩu / đổi họ tên không
+  goiTho(BO, 'ttTk', {}).then(function (d) {
+    if (REG[BO] && d.ten && d.ten !== REG[BO].ten) { REG[BO].ten = d.ten; luuReg(); thanhTen(); }
+  }).catch(function (e) { if (hetPhien(e)) manDangNhap(BO, trangChu, e.message); });
 }
 
 // ---------- Máy quét QR ----------
@@ -237,7 +252,7 @@ function baoQR(chu, t, link) {
 // ---------- Màn hình công đoạn (giống trang quét cũ B) ----------
 function moCD(bo, p) {
   thaNhap();
-  canDuyet(bo, function () {
+  canDN(bo, function () {
     P = Object.assign({}, p); D = null;
     ve$('<div class="c"><span class="xoay"></span>Đang mở công đoạn…</div>');
     tai();
@@ -256,7 +271,7 @@ function tai() {
     if (!D) return;
     ghiGan(); ve(); giuNhip();
   }).catch(function (e) {
-    if (e.maMay) return manCho(BO, function () { moCD(BO, P); });
+    if (hetPhien(e)) { var p0 = P; return manDangNhap(BO, function () { moCD(BO, p0); }, e.message); }
     ve$('<div class="c loi">' + loiChu(e) + '</div><button class="btn c" id="thuLai">Thử lại</button><button class="btn" id="veChu">Trang chính</button>');
     $('#thuLai').onclick = function () { moCD(BO, P); }; $('#veChu').onclick = trangChu;
   });
